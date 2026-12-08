@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JSON整形・キー抽出ミニツール</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, "Segoe UI", sans-serif; color: #182230; background: #f3f6fa; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 32px 18px; }
+    main { max-width: 980px; margin: auto; }
+    h1 { margin: 0 0 8px; font-size: clamp(1.45rem, 4vw, 2rem); }
+    .lead { color: #526174; margin: 0 0 24px; }
+    .panel { background: white; border: 1px solid #dce3ec; border-radius: 12px; padding: 20px; margin: 16px 0; box-shadow: 0 4px 16px #1822300a; }
+    label { display: block; font-weight: 650; margin-bottom: 8px; }
+    textarea { display: block; width: 100%; min-height: 240px; resize: vertical; padding: 12px; border: 1px solid #bcc8d6; border-radius: 8px; font: 14px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; }
+    input { width: 100%; max-width: 520px; padding: 10px 12px; border: 1px solid #bcc8d6; border-radius: 8px; font: inherit; }
+    button { border: 0; border-radius: 8px; padding: 10px 16px; font: inherit; font-weight: 650; cursor: pointer; background: #155eef; color: white; }
+    button.secondary { background: #e9efff; color: #1948a8; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+    .row { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+    .row label { flex: 1 1 300px; margin: 0; }
+    .row input { display: block; margin-top: 8px; }
+    .hint { color: #64748b; font-size: .9rem; margin: 8px 0 0; }
+    #status { min-height: 1.5em; margin: 12px 0 0; font-weight: 600; }
+    #status.error { color: #b42318; }
+    #status.ok { color: #067647; }
+    #result { min-height: 96px; }
+    @media (max-width: 560px) { body { padding: 22px 12px; } .panel { padding: 15px; } textarea { min-height: 200px; } }
+  </style>
+</head>
+<body>
+<main>
+  <h1>JSON整形・キー抽出ミニツール</h1>
+  <p class="lead">JSONを貼り付けて整形したり、キー名またはドット区切りパスに一致する値を探せます。</p>
+
+  <section class="panel" aria-labelledby="input-title">
+    <label id="input-title" for="source">入力JSON</label>
+    <textarea id="source" spellcheck="false" placeholder='例: {"user":{"name":"太郎"},"items":[1,2,3]}'></textarea>
+    <div class="actions">
+      <button id="format" type="button">JSONを整形</button>
+      <button id="extract" class="secondary" type="button">キーを抽出</button>
+      <button id="clear" class="secondary" type="button">クリア</button>
+    </div>
+    <p id="status" role="status" aria-live="polite"></p>
+  </section>
+
+  <section class="panel" aria-labelledby="key-title">
+    <div class="row">
+      <label id="key-title" for="key">検索するキー名 / パス
+        <input id="key" type="text" placeholder="例: name または user.name">
+      </label>
+      <button id="search" type="button">値を検索</button>
+    </div>
+    <p class="hint">キー名だけならJSON全体から一致するキーを検索します。ドット区切りならそのパスをたどります（配列は [0] 形式）。</p>
+    <label for="result" style="margin-top:18px">抽出結果</label>
+    <textarea id="result" readonly placeholder="検索結果がここに表示されます"></textarea>
+  </section>
+</main>
+<script>
+  const source = document.querySelector('#source');
+  const keyInput = document.querySelector('#key');
+  const result = document.querySelector('#result');
+  const status = document.querySelector('#status');
+
+  function parseInput() {
+    try {
+      return JSON.parse(source.value);
+    } catch (error) {
+      const match = error.message.match(/position (\d+)/i);
+      const position = match ? Number(match[1]) : null;
+      const location = position === null ? '' : `（${position + 1}文字目付近）`;
+      throw new Error(`JSONを読み取れません${location}。カンマ、引用符、括弧の対応を確認してください。詳細: ${error.message}`);
+    }
+  }
+
+  function setStatus(message, kind = '') {
+    status.textContent = message;
+    status.className = kind;
+  }
+
+  function showValue(value) {
+    result.value = JSON.stringify(value, null, 2);
+  }
+
+  document.querySelector('#format').addEventListener('click', () => {
+    try {
+      const data = parseInput();
+      source.value = JSON.stringify(data, null, 2);
+      setStatus('JSONを整形しました。', 'ok');
+    } catch (error) {
+      setStatus(error.message, 'error');
+    }
+  });
+
+  document.querySelector('#extract').addEventListener('click', () => {
+    try {
+      const data = parseInput();
+      source.value = JSON.stringify(data, null, 2);
+      setStatus('JSONを確認して整形しました。検索欄にキー名を入力してください。', 'ok');
+      keyInput.focus();
+    } catch (error) {
+      setStatus(error.message, 'error');
+    }
+  });
+
+  document.querySelector('#search').addEventListener('click', () => {
+    try {
+      const data = parseInput();
+      const query = keyInput.value.trim();
+      if (!query) throw new Error('検索するキー名またはパスを入力してください。');
+      const pathParts = query.split('.');
+      const isPath = pathParts.length > 1 || /\[\d+\]/.test(query);
+      const matches = [];
+
+      if (isPath) {
+        const parts = query.replace(/\[(\d+)\]/g, '.$1').split('.').filter(Boolean);
+        let current = data;
+        for (const part of parts) {
+          if (current === null || (typeof current !== 'object') || !(part in current)) {
+            throw new Error(`パス「${query}」は見つかりませんでした。`);
+          }
+          current = current[part];
+        }
+        matches.push({ path: query, value: current });
+      } else {
+        function walk(value, path) {
+          if (Array.isArray(value)) {
+            value.forEach((child, index) => walk(child, `${path}[${index}]`));
+          } else if (value !== null && typeof value === 'object') {
+            for (const [name, child] of Object.entries(value)) {
+              const childPath = path ? `${path}.${name}` : name;
+              if (name === query) matches.push({ path: childPath, value: child });
+              walk(child, childPath);
+            }
+          }
+        }
+        walk(data, '');
+        if (!matches.length) throw new Error(`キー「${query}」は見つかりませんでした。`);
+      }
+
+      showValue(matches.length === 1 ? matches[0].value : matches.map(({ path, value }) => ({ path, value })));
+      setStatus(matches.length === 1 ? `値を1件見つけました（${matches[0].path}）。` : `${matches.length}件見つかりました。結果にパスを表示しています。`, 'ok');
+    } catch (error) {
+      result.value = '';
+      setStatus(error.message, 'error');
+    }
+  });
+
+  document.querySelector('#clear').addEventListener('click', () => {
+    source.value = '';
+    keyInput.value = '';
+    result.value = '';
+    setStatus('');
+    source.focus();
+  });
+</script>
+</body>
+</html>
